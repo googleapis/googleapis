@@ -355,6 +355,18 @@ message Dataset {
   // query explicitly overrides the key.
   EncryptionConfiguration default_encryption_configuration = 16;
 
+  // Optional. The list of replicas in a cross region replicated or disaster
+  // recovery dataset.
+  repeated Replica replicas = 36 [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional. The failover reservation associated with the dataset, in
+  // regionless format. For example, `{admin_project}.{failover_reservation}`.
+  // To learn about failover reservations, see
+  // [Managed disaster recovery
+  // overview](https://cloud.google.com/bigquery/docs/managed-disaster-recovery#overview).
+  optional string failover_reservation_id = 38
+      [(google.api.field_behavior) = OPTIONAL];
+
   // Output only. Reserved for future use.
   google.protobuf.BoolValue satisfies_pzs = 17
       [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -489,6 +501,96 @@ message LinkedDatasetSource {
   DatasetReference source_dataset = 1;
 }
 
+// The replica metadata of the dataset. If the dataset has two or more replicas,
+// it's considered a cross-region replicated (CRR) dataset.
+message Replica {
+  // Specifies the replication state of the replica.
+  enum ReplicaState {
+    // Should never be set.
+    REPLICA_STATE_UNSPECIFIED = 0;
+
+    // The replica is the primary. All routing by default goes to the primary,
+    // and only the primary is writable.
+    PRIMARY = 1;
+
+    // The replica is the secondary and is read-only.
+    SECONDARY = 2;
+
+    // The replica where the new primary is going to be. At most one replica
+    // can have this value, and it's only present when the dataset has a primary
+    // switch in progress.
+    ASSIGNED_PRIMARY = 3;
+
+    // The replica that was previously the primary, but is no longer assigned as
+    // the primary. All routing still goes to this replica, but it is no longer
+    // writable. Only set on the old primary during a primary switch. At most
+    // one replica at any moment can have this value.
+    PREVIOUSLY_ASSIGNED_PRIMARY = 4;
+
+    // The replica is not queryable yet since it's still backfilling.
+    BACKFILLING = 5;
+  }
+
+  // Options set by the user when creating the replica. These include
+  // region-specific dataset values, for example default KMS key name. When a
+  // resource is replicated, the destination region's replica contains values
+  // that should be overwritten in the destination region.
+  message ReplicaOptions {
+    // Optional. The default Cloud KMS encryption key resource name for the
+    // replica.
+    optional string default_kms_key_name = 1
+        [(google.api.field_behavior) = OPTIONAL];
+  }
+
+  // Required. The user-visible string identifier for this dataset replica.
+  // For example, `us-east4-replica`.
+  optional string id = 1 [(google.api.field_behavior) = REQUIRED];
+
+  // Required. The logical BigQuery region where this replica is located.
+  // This is uppercase if "US" or "EU", otherwise a lowercase cloud region
+  // like "asia-northeast1". For more information, see
+  // [Dataset locations](https://cloud.google.com/bigquery/docs/locations).
+  optional string location = 2 [(google.api.field_behavior) = REQUIRED];
+
+  // Output only. The time at which the replica was assigned primary. Only one
+  // replica has this field populated at any point.
+  optional google.protobuf.Timestamp primary_assignment_time = 3
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. After a new primary assignment is made, this is the time that
+  // the dataset's data has been fully replicated to the replica, and after
+  // which the system uses current reads in the new primary replica.
+  optional google.protobuf.Timestamp primary_assignment_completion_time = 4
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. The current replication state of the replica.
+  optional ReplicaState replica_state = 12
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. The timestamp when the replica was created. For any dataset's
+  // first replica, this matches the dataset's `creation_time`.
+  optional google.protobuf.Timestamp creation_time = 5
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. The time when the backfill was completed and the replica is
+  // ready to use.
+  optional google.protobuf.Timestamp backfill_completion_time = 6
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. The failover reservation resource name for the replica's
+  // region if this replica is used for disaster recovery (DR). Fully-qualified
+  // format, for example:
+  // "projects/{project}/locations/{location}/reservations/{reservation}".
+  // The location portion of the format is uppercase if "US" or "EU",
+  // otherwise a lowercase cloud region like "asia-northeast1".
+  optional string failover_reservation_uri = 7
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Optional. Contains modification options for the replica, such as setting a
+  // Cloud KMS key.
+  optional ReplicaOptions replica_options = 8;
+}
+
 // Metadata about the Linked Dataset.
 message LinkedDatasetMetadata {
   // Specifies whether Linked Dataset is currently in a linked state or not.
@@ -515,7 +617,7 @@ message GetDatasetRequest {
   // DatasetView specifies which dataset information is returned.
   enum DatasetView {
     // The default value.
-    // Default to the FULL view.
+    // Defaults to the BASIC view.
     DATASET_VIEW_UNSPECIFIED = 0;
 
     // View metadata information for the dataset, such as friendlyName,
@@ -526,8 +628,16 @@ message GetDatasetRequest {
     // for one or more entities.
     ACL = 2;
 
-    // View both dataset metadata and ACL information.
+    // Includes everything from BASIC_REPLICA_METADATA_VIEW plus full replica
+    // information.
     FULL = 3;
+
+    // View both dataset metadata and ACL information.
+    BASIC = 4;
+
+    // Includes everything from the BASIC view plus basic replication metadata,
+    // excluding fields that require cross-region requests.
+    BASIC_REPLICA_METADATA_VIEW = 5;
   }
 
   // Required. Project ID of the requested dataset
