@@ -24,6 +24,7 @@ import "google/cloud/aiplatform/v1/encryption_spec.proto";
 import "google/cloud/aiplatform/v1/operation.proto";
 import "google/longrunning/operations.proto";
 import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
 
 option csharp_namespace = "Google.Cloud.AIPlatform.V1";
@@ -129,6 +130,90 @@ service AgentAnomalyDetectionService {
       get: "/v1/{parent=projects/*/locations/*}/agentAnomalyDetectionScopes"
     };
     option (google.api.method_signature) = "parent";
+  }
+
+  // Creates a new customer-defined Detector. The detector is always created
+  // DISABLED; EnableDetector starts it scanning.
+  rpc CreateDetector(CreateDetectorRequest) returns (Detector) {
+    option (google.api.http) = {
+      post: "/v1/{parent=projects/*/locations/*}/detectors"
+      body: "detector"
+    };
+    option (google.api.method_signature) = "parent,detector,detector_id";
+  }
+
+  // Lists the detectors in a Location.
+  rpc ListDetectors(ListDetectorsRequest) returns (ListDetectorsResponse) {
+    option (google.api.http) = {
+      get: "/v1/{parent=projects/*/locations/*}/detectors"
+    };
+    option (google.api.method_signature) = "parent";
+  }
+
+  // Gets the details of a specific detector, including its current
+  // configuration.
+  rpc GetDetector(GetDetectorRequest) returns (Detector) {
+    option (google.api.http) = {
+      get: "/v1/{name=projects/*/locations/*/detectors/*}"
+    };
+    option (google.api.method_signature) = "name";
+  }
+
+  // Lists the revisions of a detector, newest first. Each entry is the
+  // detector as configured at one revision, with `revision_id` and
+  // `revision_create_time` set. `state` and `selected_revision_id` are unset:
+  // neither is a property of a revision, and GetDetector returns both.
+  rpc ListDetectorRevisions(ListDetectorRevisionsRequest)
+      returns (ListDetectorRevisionsResponse) {
+    option (google.api.http) = {
+      get: "/v1/{name=projects/*/locations/*/detectors/*}:listRevisions"
+    };
+    option (google.api.method_signature) = "name";
+  }
+
+  // Updates an existing detector. A mask covering `custom_detector_config`
+  // replaces the whole config; `state` cannot be changed here, use
+  // EnableDetector or DisableDetector.
+  rpc UpdateDetector(UpdateDetectorRequest) returns (Detector) {
+    option (google.api.http) = {
+      patch: "/v1/{detector.name=projects/*/locations/*/detectors/*}"
+      body: "detector"
+    };
+    option (google.api.method_signature) = "detector,update_mask";
+  }
+
+  // Enables a specific detector so that it starts scanning, or updates an
+  // already-ACTIVE detector to the requested configuration (see
+  // `EnableDetectorRequest` for how `revision_id` is resolved). Enabling a
+  // detector that is already ACTIVE in the requested state succeeds and changes
+  // nothing.
+  rpc EnableDetector(EnableDetectorRequest) returns (Detector) {
+    option (google.api.http) = {
+      post: "/v1/{name=projects/*/locations/*/detectors/*}:enable"
+      body: "*"
+    };
+    option (google.api.method_signature) = "name";
+    option (google.api.method_signature) = "name,revision_id";
+  }
+
+  // Disables a specific detector, so that it stops scanning. Disabling an
+  // already-DISABLED detector succeeds and changes nothing. The detector's
+  // config and history survive; only DeleteDetector removes a detector.
+  rpc DisableDetector(DisableDetectorRequest) returns (Detector) {
+    option (google.api.http) = {
+      post: "/v1/{name=projects/*/locations/*/detectors/*}:disable"
+      body: "*"
+    };
+    option (google.api.method_signature) = "name";
+  }
+
+  // Deletes a specific detector. Hard and irreversible: the detector is gone
+  // from every read path at once.
+  rpc DeleteDetector(DeleteDetectorRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      delete: "/v1/{name=projects/*/locations/*/detectors/*}"
+    };
+    option (google.api.method_signature) = "name";
   }
 
   // Lists AnalyzedSessions in a MonitoredAgent.
@@ -565,6 +650,414 @@ message ListAgentAnomalyDetectionScopesResponse {
   string next_page_token = 2;
 }
 
+// Represents a security rule or LLM-as-a-judge entity that scans
+// agent interactions for anomalies.
+message Detector {
+  option (google.api.resource) = {
+    type: "aiplatform.googleapis.com/Detector"
+    pattern: "projects/{project}/locations/{location}/detectors/{detector}"
+    plural: "detectors"
+    singular: "detector"
+  };
+
+  // State of the detector.
+  // Additional values may be added in the future.
+  enum State {
+    // Unspecified state.
+    STATE_UNSPECIFIED = 0;
+
+    // The detector is active and scanning.
+    ACTIVE = 1;
+
+    // The detector is turned off.
+    DISABLED = 2;
+  }
+
+  // Identifier. The resource name of the detector.
+  // Format: `projects/{project}/locations/{location}/detectors/{detector}`
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  // Optional. The human-readable name of the detector.
+  // Example: "Large refund issued".
+  string display_name = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional. A description of what the detector scans for.
+  string description = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional. The detection logic for a customer-defined detector. Unset on
+  // Google-managed detectors, whose logic is not customer visible.
+  CustomDetectorConfig custom_detector_config = 4
+      [(google.api.field_behavior) = OPTIONAL];
+
+  // Output only. The state of the detector. Only an ACTIVE detector scans.
+  State state = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. The revision id of the configuration in this response.
+  string revision_id = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. When this revision was created.
+  google.protobuf.Timestamp revision_create_time = 7
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. The revision that runs when this detector is ACTIVE. Set
+  // whatever the state, because the selected revision is kept through a
+  // disable. May differ from `revision_id`: an edit creates a new revision
+  // without changing the selected revision, so
+  // `revision_id != selected_revision_id` means this detector has an
+  // unpublished edit that is not yet running. Call `EnableDetector` to publish
+  // the latest revision.
+  string selected_revision_id = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// The detection logic of a customer-defined detector: deterministic Filters,
+// an LLM-evaluated AnomalyAnalysis, or both. At least one must be set.
+message CustomDetectorConfig {
+  // One deterministic predicate over a session: `(field, operation, value)`. A
+  // config may carry several; `CustomDetectorConfig.filter_combination` says
+  // how they join.
+  message Filter {
+    // How the field is compared against the value.
+    message Operation {
+      // The comparison to apply.
+      // Additional values may be added in the future.
+      enum Type {
+        // Unspecified operation.
+        TYPE_UNSPECIFIED = 0;
+
+        // The field contains the value as a substring.
+        CONTAINS = 1;
+
+        // The field does not contain the value as a substring.
+        NOT_CONTAINS = 2;
+
+        // The field matches the value interpreted as an RE2 regular expression.
+        MATCH_REGEX = 3;
+
+        // The field is greater than the value.
+        GREATER_THAN = 4;
+
+        // The field is greater than or equal to the value.
+        GREATER_THAN_OR_EQUALS = 5;
+
+        // The field is less than the value.
+        LESS_THAN = 6;
+
+        // The field is less than or equal to the value.
+        LESS_THAN_OR_EQUALS = 7;
+
+        // The field equals the value.
+        EQUALS = 8;
+
+        // The field does not equal the value.
+        NOT_EQUALS = 9;
+      }
+
+      // Required. The comparison to apply.
+      Type type = 1 [(google.api.field_behavior) = REQUIRED];
+    }
+
+    // The literal compared against the field.
+    message Value {
+      // Required. The literal, always carried as a string. `Field.Type`
+      // determines how it is interpreted, except for TOOL_CALL_ARGS and
+      // TOOL_CALL_RESPONSE, where `Filter.data_type` does.
+      string literal = 1 [(google.api.field_behavior) = REQUIRED];
+    }
+
+    // What the filter observes.
+    message Field {
+      // Additional context for a field type. One shared message covers every
+      // type; which members are required, optional, or rejected depends on
+      // `type`, and is validated on write.
+      message Qualifiers {
+        // Optional. The tool this field refers to. Required for
+        // TOOL_CALL_COUNT, TOOL_CALL_ARGS and TOOL_CALL_RESPONSE; enforced on
+        // write.
+        string tool_name = 1 [(google.api.field_behavior) = OPTIONAL];
+
+        // Optional. The tool parameter whose argument this field refers to.
+        // Required for TOOL_CALL_ARGS; enforced on write.
+        string tool_parameter_name = 2 [(google.api.field_behavior) = OPTIONAL];
+      }
+
+      // The observable property. A "turn" below means an invocation that
+      // carried a user prompt, not a message in the conversation history.
+      //
+      // Additional values may be added in the future.
+      enum Type {
+        // Unspecified field type.
+        TYPE_UNSPECIFIED = 0;
+
+        // The text of a user prompt in the session.
+        USER_PROMPT_TEXT = 1;
+
+        // The length in characters of a user prompt in the session.
+        USER_PROMPT_LENGTH_CHARS = 2;
+
+        // The number of user-prompt turns in the session.
+        USER_PROMPT_TURN_COUNT = 3;
+
+        // The text of a final model response in the session.
+        LLM_RESPONSE_TEXT = 4;
+
+        // The length in characters of a final model response in the session.
+        LLM_RESPONSE_LENGTH_CHARS = 5;
+
+        // The number of model-response turns in the session.
+        LLM_RESPONSE_TURN_COUNT = 6;
+
+        // The number of calls to a given tool in the session. Requires
+        // `qualifiers.tool_name`.
+        TOOL_CALL_COUNT = 7;
+
+        // The value of a named argument to a named tool call. Requires
+        // `qualifiers.tool_name` and `qualifiers.tool_parameter_name`, and
+        // `data_type`.
+        TOOL_CALL_ARGS = 8;
+
+        // The response returned by a named tool call. Requires
+        // `qualifiers.tool_name` and `data_type`.
+        TOOL_CALL_RESPONSE = 9;
+
+        // The number of errors recorded anywhere in the session.
+        ERROR_COUNT = 10;
+
+        // The agent the session ran against, in the format of
+        // [AgentResource.agent][google.cloud.aiplatform.v1.AgentResource.agent].
+        AGENT_ID = 11;
+      }
+
+      // Required. The observable property.
+      Type type = 1 [(google.api.field_behavior) = REQUIRED];
+
+      // Optional. Additional context for `type`.
+      Qualifiers qualifiers = 2 [(google.api.field_behavior) = OPTIONAL];
+    }
+
+    // How both sides are interpreted before the operation is applied.
+    // Additional values may be added in the future.
+    enum DataType {
+      // Unspecified data type.
+      DATA_TYPE_UNSPECIFIED = 0;
+
+      // Compare as strings.
+      STRING = 1;
+
+      // Compare as numbers.
+      NUMBER = 2;
+
+      // Compare as booleans.
+      BOOL = 3;
+    }
+
+    // Required. What the filter observes.
+    Field field = 1 [(google.api.field_behavior) = REQUIRED];
+
+    // Required. How `field` is compared against `value`.
+    Operation operation = 2 [(google.api.field_behavior) = REQUIRED];
+
+    // Required. The literal compared against `field`.
+    Value value = 3 [(google.api.field_behavior) = REQUIRED];
+
+    // Optional. How to interpret the field and value. Required for
+    // TOOL_CALL_ARGS and TOOL_CALL_RESPONSE, whose underlying values are
+    // untyped; must be unset for every other field type, whose type the field
+    // itself determines.
+    DataType data_type = 4 [(google.api.field_behavior) = OPTIONAL];
+  }
+
+  // A customer-authored description of the anomaly to detect, evaluated by an
+  // LLM.
+  message AnomalyAnalysis {
+    // Required. What the detector should flag, written as a description of the
+    // anomaly rather than as instructions to the model. Evaluated against each
+    // session's transcript.
+    string prompt = 1 [(google.api.field_behavior) = REQUIRED];
+  }
+
+  // Optional. Deterministic predicates a session must satisfy. At most five.
+  repeated Filter filters = 1 [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional. How the entries in `filters` combine, as a join over their
+  // 1-based positions, for example "1 AND 2" or "1 OR 2 OR 3". The operators
+  // are uppercase "AND" and "OR", and each level uses only one of them. To
+  // combine both, put one inside parentheses, as in "(1 AND 2) OR 3".
+  // Parentheses nest at most one level, and every filter must appear. Required
+  // when `filters` holds more than one entry, and validated whenever set.
+  string filter_combination = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional. The anomaly criterion evaluated by an LLM against the sessions
+  // the filters admitted, or against every session when no filter is set.
+  AnomalyAnalysis anomaly_analysis = 3 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Request message for
+// [AgentAnomalyDetectionService.CreateDetector][google.cloud.aiplatform.v1.AgentAnomalyDetectionService.CreateDetector].
+message CreateDetectorRequest {
+  // Required. The resource name of the Location to create the Detector in.
+  // Format: `projects/{project}/locations/{location}`
+  string parent = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {
+      type: "locations.googleapis.com/Location"
+    }
+  ];
+
+  // Required. The Detector to create.
+  Detector detector = 2 [(google.api.field_behavior) = REQUIRED];
+
+  // Optional. The ID to use for the Detector, which becomes the final
+  // component of its resource name. Must match
+  // `^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`. If omitted, the server generates one.
+  string detector_id = 3 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Request message for
+// [AgentAnomalyDetectionService.ListDetectors][google.cloud.aiplatform.v1.AgentAnomalyDetectionService.ListDetectors].
+message ListDetectorsRequest {
+  // Required. The resource name of the Location to list the detectors from.
+  // Format: `projects/{project}/locations/{location}`
+  string parent = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {
+      type: "locations.googleapis.com/Location"
+    }
+  ];
+
+  // Optional. The maximum number of detectors to return. The maximum value is
+  // 100; values above 100 will be coerced to 100. If unspecified, at most 10
+  // detectors will be returned.
+  int32 page_size = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional. A page token, received from a previous `ListDetectors` call.
+  // Provide this to retrieve the subsequent page.
+  //
+  // When paginating, all other parameters provided to `ListDetectors` must
+  // match the call that provided the page token.
+  string page_token = 3 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Response message for
+// [AgentAnomalyDetectionService.ListDetectors][google.cloud.aiplatform.v1.AgentAnomalyDetectionService.ListDetectors].
+message ListDetectorsResponse {
+  // The list of detectors.
+  repeated Detector detectors = 1;
+
+  // A token to retrieve the next page of results.
+  string next_page_token = 2;
+}
+
+// Request message for
+// [AgentAnomalyDetectionService.GetDetector][google.cloud.aiplatform.v1.AgentAnomalyDetectionService.GetDetector].
+message GetDetectorRequest {
+  // Required. The resource name of the detector.
+  // Format: `projects/{project}/locations/{location}/detectors/{detector}`
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {
+      type: "aiplatform.googleapis.com/Detector"
+    }
+  ];
+
+  // Optional. Return the detector as configured at this revision. Unset
+  // returns the latest revision.
+  string revision_id = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Request message for
+// [AgentAnomalyDetectionService.ListDetectorRevisions][google.cloud.aiplatform.v1.AgentAnomalyDetectionService.ListDetectorRevisions].
+message ListDetectorRevisionsRequest {
+  // Required. The detector whose revisions to list.
+  // Format: `projects/{project}/locations/{location}/detectors/{detector}`
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {
+      type: "aiplatform.googleapis.com/Detector"
+    }
+  ];
+
+  // Optional. The maximum number of revisions to return. The maximum value is
+  // 100; values above 100 will be coerced to 100. If unspecified, at most 10
+  // revisions will be returned.
+  int32 page_size = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional. A page token, received from a previous `ListDetectorRevisions`
+  // call. Provide this to retrieve the subsequent page.
+  //
+  // When paginating, `name` must match the call that provided the page token.
+  string page_token = 3 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Response message for
+// [AgentAnomalyDetectionService.ListDetectorRevisions][google.cloud.aiplatform.v1.AgentAnomalyDetectionService.ListDetectorRevisions].
+message ListDetectorRevisionsResponse {
+  // The detector as configured at each revision, newest first.
+  repeated Detector detectors = 1;
+
+  // A token to retrieve the next page of results.
+  string next_page_token = 2;
+}
+
+// Request message for
+// [AgentAnomalyDetectionService.UpdateDetector][google.cloud.aiplatform.v1.AgentAnomalyDetectionService.UpdateDetector].
+message UpdateDetectorRequest {
+  // Required. The detector resource to update.
+  Detector detector = 1 [(google.api.field_behavior) = REQUIRED];
+
+  // Optional. The list of fields to update. Supported paths are
+  // `display_name`, `description` and `custom_detector_config`. `name` and
+  // `state` are ignored if named; any other path is rejected with
+  // INVALID_ARGUMENT.
+  google.protobuf.FieldMask update_mask = 2
+      [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Request message for
+// [AgentAnomalyDetectionService.EnableDetector][google.cloud.aiplatform.v1.AgentAnomalyDetectionService.EnableDetector].
+message EnableDetectorRequest {
+  // Required. The name of the detector to enable.
+  // Format:
+  // `projects/{project}/locations/{location}/detectors/{detector}`
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {
+      type: "aiplatform.googleapis.com/Detector"
+    }
+  ];
+
+  // Optional. The revision to run. Unset enables the detector's latest
+  // revision, which is the common case: publish what I just wrote.
+  string revision_id = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Request message for
+// [AgentAnomalyDetectionService.DisableDetector][google.cloud.aiplatform.v1.AgentAnomalyDetectionService.DisableDetector].
+message DisableDetectorRequest {
+  // Required. The name of the detector to disable.
+  // Format:
+  // `projects/{project}/locations/{location}/detectors/{detector}`
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {
+      type: "aiplatform.googleapis.com/Detector"
+    }
+  ];
+}
+
+// Request message for
+// [AgentAnomalyDetectionService.DeleteDetector][google.cloud.aiplatform.v1.AgentAnomalyDetectionService.DeleteDetector].
+message DeleteDetectorRequest {
+  // Required. The name of the detector to delete.
+  // Format:
+  // `projects/{project}/locations/{location}/detectors/{detector}`
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {
+      type: "aiplatform.googleapis.com/Detector"
+    }
+  ];
+}
+
 // Request message for
 // [AgentAnomalyDetectionService.GetMonitoredAgent][google.cloud.aiplatform.v1.AgentAnomalyDetectionService.GetMonitoredAgent].
 message GetMonitoredAgentRequest {
@@ -758,6 +1251,13 @@ message AnalyzedSession {
     // `agent_aggregates` entries, and page-scoped on
     // `ListAnalyzedSessionsResponse`.
     int32 sessions_count = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+    // Output only. The display names of the customer-defined detectors in
+    // `detector_ids`, keyed by detector ID. A detector ID with no entry -- a
+    // Google-managed detector, or a customer-defined detector that has since
+    // been deleted -- has no display name.
+    map<string, string> detector_display_names = 4
+        [(google.api.field_behavior) = OUTPUT_ONLY];
   }
 
   // The analysis state of a session.
