@@ -47,9 +47,68 @@ message PrivateOffer {
 
   // Information about the Google review process.
   message PublishRequirementGoogleReview {
-    // Output only. The approval time of the Google review process.
+    // Details for a single required Google review on the private offer.
+    message RequiredReview {
+      // Type of Google review required for the private offer.
+      // Additional values may be added over time. Clients should handle
+      // unrecognized values.
+      enum ReviewType {
+        // Default value. This value is unused.
+        REVIEW_TYPE_UNSPECIFIED = 0;
+
+        // Reseller consent review for a direct offer targeting a reseller
+        // sub-billing account.
+        RESELLER_CONSENT = 1;
+
+        // Review of non-standard commitment drawdown terms, such as multi-year
+        // upfront payments or professional services.
+        COMMIT_DRAWDOWN_TERMS = 2;
+
+        // Product-specific review required by the offering's configuration.
+        PRODUCT_SPECIFIC_REVIEW = 3;
+      }
+
+      // State of an individual required Google review.
+      enum ReviewState {
+        // Default value. This value is unused.
+        REVIEW_STATE_UNSPECIFIED = 0;
+
+        // The review is pending action.
+        PENDING = 1;
+
+        // The review has been approved.
+        APPROVED = 2;
+
+        // The review was rejected.
+        REJECTED = 3;
+      }
+
+      // Output only. The type of review required.
+      ReviewType review_type = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+      // Output only. The current state of this review.
+      ReviewState review_state = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+      // Output only. Free-form, plain-text message from Google describing the
+      // current review status or rejection reason. Intended for human display
+      // rather than programmatic parsing, and omitted when no update is
+      // available (for example, immediately after publishing or once the review
+      // is approved).
+      string status_message = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+    }
+
+    // Output only. The time when the Google review process completed and the
+    // offer was approved. Unset until the review is approved.
     google.protobuf.Timestamp review_approve_time = 2
         [(google.api.field_behavior) = OUTPUT_ONLY];
+
+    // Output only. Unordered list. Individual Google reviews required before
+    // this offer can be published. Duplicate review types will not appear in
+    // this list.
+    repeated RequiredReview required_reviews = 3 [
+      (google.api.field_behavior) = OUTPUT_ONLY,
+      (google.api.field_behavior) = UNORDERED_LIST
+    ];
   }
 
   // Contact information for a reseller.
@@ -191,8 +250,6 @@ message PrivateOffer {
       //   duration.
       // * The amended private offer must not have a standard interval
       //   of `MONTHLY_POSTPAY`.
-      //
-      // This is currently not supported.
       MATCH_AMENDED_OFFER = 3;
     }
 
@@ -436,10 +493,10 @@ message PrivateOffer {
       // The price configurations for the flat fee subscriptions.
       message FlatFee {
         // Optional. Flat fee overriding the default flat fee in the base
-        // standard offer. Value cannot be negative. The currency must be "USD"
+        // standard offer. Value cannot be negative. The currency must be `USD`
         // and precision is limited to cents. Must be present to publish the
         // offer, if the parent message is set. The maximum allowed value is
-        // 1,000,000,000 USD.
+        // 1,000,000,000 units.
         google.type.Money flat_fee_override = 1
             [(google.api.field_behavior) = OPTIONAL];
       }
@@ -448,7 +505,7 @@ message PrivateOffer {
       message Commitment {
         // Optional. The commitment balance that the customer will receive.
         // Value cannot be negative.
-        // The currency must be "USD" and precision is limited to cents.
+        // The currency must be `USD` and precision is limited to cents.
         // Must be present to publish the offer, if the parent message is set.
         // The maximum allowed value is 1,000,000,000 USD.
         //
@@ -467,10 +524,20 @@ message PrivateOffer {
         // `commitment_amount` is $100 then the discounted amount will be $90.
         // The customer is charged $90 and receives $100 in credits.
         //
-        // All reported usage will be charged at the standard price.
-        // If this field is set, the `price_model.usage` must be unset. A
-        // private offer can apply a discount to all usage or to a usage
-        // commitment, but not both.
+        // This discount is applied only to `commitment_amount` to determine the
+        // customer payment for the commitment, which is received in the form
+        // of usage credits. Unlike discounts specified in `price_model.usage`
+        // this discount does not apply to usage fees, as discounting both the
+        // commitment payment and the usage fees multiplicatively compounds the
+        // effective discount. If this field is set, the `price_model.usage`
+        // must be unset. A private offer can contain a discount to usage fees
+        // or to the commitment payment, but not both.
+        //
+        // NOTE: While a single private offer cannot contain both usage fee
+        // discounts and a commitment discount, a customer can still receive an
+        // effective compounded discount if issued multiple private offers
+        // separately containing a commitment discount and a usage fee discount
+        // that apply to the same SKU.
         //
         // Must be between 0 and 100 inclusive, with precision up to 2 decimal
         // places. If this field is set, then the allowed pattern for 'value'
@@ -488,7 +555,7 @@ message PrivateOffer {
         // varying the `commitment_amount` and `discount_percent`.
         //
         // Value cannot be negative.
-        // The currency must be "USD" and precision is limited to cents.
+        // The currency must be `USD` and precision is limited to cents.
         // The maximum allowed value is 1,000,000 USD.
         google.type.Money additional_credit = 3
             [(google.api.field_behavior) = OPTIONAL];
@@ -664,6 +731,23 @@ message PrivateOffer {
       // Optional. The price model of the installment.
       // All installments must have the same form of price model.
       PriceModel price_model = 2 [(google.api.field_behavior) = OPTIONAL];
+
+      // Output only. The reseller margin on this installment's subscription
+      // charges, which is the percentage of the subscription charges
+      // (`price_model.flat_fee` or `price_model.commitment`) that goes to the
+      // reseller rather than the partner. The margin does not apply to usage
+      // charges
+      // (`price_model.usage`), including usage within or beyond a commitment.
+      // When set, the value is greater than 0 and at most 100. For example,
+      // 12.3 means 12.3% of the installment's subscription charges go to the
+      // reseller.
+      //
+      // Only populated in `effective_installment_timeline`. Never populated in
+      // `custom_interval_price.installments`. Unset when no reseller margin
+      // applies to the installment's subscription charges, which is
+      // equivalent to a margin of 0%.
+      google.type.Decimal subscription_reseller_margin_percent = 3
+          [(google.api.field_behavior) = OUTPUT_ONLY];
     }
 
     // Price configurations for offers with custom intervals.
@@ -883,6 +967,9 @@ message PrivateOffer {
     // Must be in the same project as the private offer, and must be effective
     // at the time of publishing. Must be present to publish the offer.
     //
+    // Private offers aren't supported for products that are included in a
+    // bundle. Create a private offer for the bundle instead.
+    //
     // Format:
     // projects/{project}/locations/{location}/services/{service}/standardOffers/{standard_offer}
     string base_standard_offer = 1 [
@@ -914,8 +1001,9 @@ message PrivateOffer {
     // Not included for `PRIVATE_OFFER_VIEW_BASIC`.
     // Included for `PRIVATE_OFFER_VIEW_FULL` if all necessary information is
     // available to generate the timeline, and if the offer has
-    // 'standard_interval_price' of 'MONTHLY_PRORATED', 'MONTHLY_NOT_PRORATED',
-    // 'QUARTERLY_NOT_PRORATED', or 'YEARLY_NOT_PRORATED'.
+    // `custom_interval_price`, or `standard_interval_price` of
+    // 'MONTHLY_PRORATED', 'MONTHLY_NOT_PRORATED', 'QUARTERLY_NOT_PRORATED', or
+    // 'YEARLY_NOT_PRORATED'.
     repeated Installment effective_installment_timeline = 7
         [(google.api.field_behavior) = OUTPUT_ONLY];
 
@@ -935,6 +1023,10 @@ message PrivateOffer {
   }
 
   // State of an offer.
+  //
+  // Additional states may be added in the future. New states are announced in
+  // release notes before they are returned. Clients should handle unrecognized
+  // values.
   enum State {
     // Default value. This value is unused.
     STATE_UNSPECIFIED = 0;
@@ -950,7 +1042,9 @@ message PrivateOffer {
     // The offer has been published and is available to the customer to accept.
     PUBLISHED = 3;
 
-    // The offer has been accepted by the customer.
+    // The offer has been accepted by the customer. This state does not signal
+    // the offer has been started. To check if the offer has started, see
+    // `start_time`.
     ACCEPTED = 4;
 
     // The offer was cancelled by the provider before it was transacted.
@@ -966,6 +1060,12 @@ message PrivateOffer {
     // Ended offers were accepted and active in the past, but have now reached
     // the end of their term or have been terminated.
     ENDED = 7;
+
+    // The offer was rejected during Google review.
+    //
+    // Rejected offers are terminal: they cannot be updated, republished, or
+    // accepted by the customer, and a new offer must be created to resubmit.
+    REJECTED = 8;
   }
 
   // The type of the deal transacted with the offer. The deal type of an offer
@@ -1038,6 +1138,12 @@ message PrivateOffer {
   google.protobuf.Timestamp cancel_time = 10
       [(google.api.field_behavior) = OUTPUT_ONLY];
 
+  // Output only. The time when the offer took effect (e.g. subscription booked
+  // or discount started). Only populated for accepted offers that are currently
+  // active or ended.
+  google.protobuf.Timestamp start_time = 23
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
   // Output only. The time when the offer ended. This can only be set for offers
   // with `ENDED` state.
   google.protobuf.Timestamp end_time = 22
@@ -1070,7 +1176,7 @@ message PrivateOffer {
   string title = 2 [(google.api.field_behavior) = OPTIONAL];
 
   // Optional. Unstructured text content that is visible to the customer.
-  // Maximum length: 120 characters.
+  // Maximum length: 200 characters.
   string customer_note = 17 [(google.api.field_behavior) = OPTIONAL];
 
   // Optional. Information about the partner contact.
