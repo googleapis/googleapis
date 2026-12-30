@@ -24,6 +24,7 @@ import "google/api/resource.proto";
 import "google/protobuf/empty.proto";
 import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
+import "google/type/date.proto";
 
 option csharp_namespace = "Google.Cloud.ModelArmor.V1Beta";
 option go_package = "cloud.google.com/go/modelarmor/apiv1beta/modelarmorpb;modelarmorpb";
@@ -248,6 +249,107 @@ enum StreamingMode {
   STREAMING_MODE_REALTIME = 2;
 }
 
+// This enum is used in the TemplateMetadata and FloorSettingMetadata messages
+// to indicate the modality supported for sanitize API calls.
+enum Modality {
+  // Unspecified modality. If specified, all modalities will be sanitized.
+  MODALITY_UNSPECIFIED = 0;
+
+  // Represents text modality. If specified, it will sanitize text fields, and
+  // text extracted from rich text files (like PDFs, DOCs) and plain text files
+  // (like TXT).
+  MODALITY_TEXT = 1;
+
+  // Represents image modality. If specified, it will sanitize image files. The
+  // visual content and the text content in the image will be sanitized
+  // depending on the filter configuration.
+  MODALITY_IMAGE = 2;
+}
+
+// Enum for Filter Version Aliases.
+// These aliases provide a way to always point to a specific track
+// without needing to update the version in templates.
+enum FilterVersionAlias {
+  // The default value. If used, it will resolve to the `STABLE` alias.
+  FILTER_VERSION_ALIAS_UNSPECIFIED = 0;
+
+  // `STABLE` alias points to the most recent stable model version.
+  // Using this alias means no code changes are required when a new model
+  // becomes the stable version.
+  FILTER_VERSION_ALIAS_STABLE = 1;
+
+  // `LATEST` alias points to the newest model version available.
+  // This version is subject to frequent revisions and offers SLO guarantees
+  // but does not assure stability, providing the most current security
+  // protections.
+  FILTER_VERSION_ALIAS_LATEST = 2;
+
+  // `LEGACY` alias could be used for sanitization operations for a
+  // transition period. New templates cannot be created with this version.
+  FILTER_VERSION_ALIAS_LEGACY = 3;
+
+  // `RETIRED` alias could be used for versions that are no longer available
+  // to be used. While new templates cannot be created with this alias, any
+  // existing template or request using `RETIRED` version will fall back to
+  // the current `STABLE` version for sanitization operations.
+  FILTER_VERSION_ALIAS_RETIRED = 4;
+}
+
+// Defines the scope of the match for a rule.
+//
+// Additional values may be added to this enum in the future.
+enum MatchingScope {
+  // Unspecified matching scope.
+  MATCHING_SCOPE_UNSPECIFIED = 0;
+
+  // Full match.
+  //
+  // - Dictionary: the dictionary match covers the entire input content
+  // - Regular expression: the regular expression pattern matches the entire
+  // input content
+  MATCHING_SCOPE_FULL_MATCH = 1;
+
+  // Partial match.
+  //
+  // - Dictionary: at least one of the tokens in the input content matches
+  // - Regular expression: substring of the input content matches the regular
+  // expression pattern
+  MATCHING_SCOPE_PARTIAL_MATCH = 2;
+}
+
+// Model Armor Filter types supported for rules.
+enum RuleFilterType {
+  // Unspecified filter type.
+  RULE_FILTER_TYPE_UNSPECIFIED = 0;
+
+  // Prompt injection and jailbreak filter.
+  PROMPT_INJECTION_AND_JAILBREAK = 1;
+
+  // Responsible AI filter.
+  RESPONSIBLE_AI = 2;
+}
+
+// Represents the configuration for selecting a Filter Version.
+// Allows customers to choose to use either a specific version or a predefined
+// alias.
+message FilterVersionSelector {
+  // Specifies whether to use a specific version or an alias.
+  // The 'oneof' ensures that only one of these fields can be set.
+  oneof version_spec {
+    // Allows customers to pin to a specific, immutable Filter Version.
+    // This provides stability, as this will not change after a version upgrade.
+    // Expected format is a case-sensitive string, e.g., "v1", "v2".
+    // Requests providing an invalid or non-existent version string will be
+    // rejected with an `INVALID_ARGUMENT` error.
+    string version = 1;
+
+    // Allows customers to use a predefined alias that dynamically
+    // points to a specific version based on internal upgrades.
+    // This offers flexibility and reduces the need for template updates.
+    FilterVersionAlias alias = 2;
+  }
+}
+
 // Message describing Template resource
 message Template {
   option (google.api.resource) = {
@@ -318,6 +420,24 @@ message Template {
     // Optional. Metadata for multi language detection.
     MultiLanguageDetection multi_language_detection = 9
         [(google.api.field_behavior) = OPTIONAL];
+
+    // Optional. Specifies the configuration for the Filter version to be used.
+    // If this field is populated, it takes precedence over any values set in
+    // the deprecated `filter_version` fields within `RaiFilterSettings`,
+    // `PiAndJailbreakFilterSettings`.
+    optional FilterVersionSelector filter_version_selector = 10
+        [(google.api.field_behavior) = OPTIONAL];
+
+    // Optional. Specifies the modalities to scan.
+    // If not specified or empty, only text modality will be scanned.
+    repeated Modality modalities = 11 [(google.api.field_behavior) = OPTIONAL];
+
+    // Optional. Indicates whether the template is subject to data residency
+    // compliance. If true (default for new templates), the template is subject
+    // to data residency compliance. If false, the template bypasses data
+    // residency compliance checks.
+    optional bool data_residency_compliant = 12
+        [(google.api.field_behavior) = OPTIONAL];
   }
 
   // Identifier. name of resource
@@ -364,6 +484,13 @@ message FloorSetting {
 
     // Optional. Metadata for multi language detection.
     MultiLanguageDetection multi_language_detection = 1
+        [(google.api.field_behavior) = OPTIONAL];
+
+    // Optional. If false, enable cross-jurisdiction fallback to an available
+    // Model Armor location to apply Model Armor policies when Model Armor isn't
+    // available in the requested jurisdiction. If true (default), strict data
+    // residency is enforced.
+    optional bool data_residency_compliant = 3
         [(google.api.field_behavior) = OPTIONAL];
   }
 
@@ -430,12 +557,6 @@ message McpServerFloorSetting {
 
   // Optional. If true, log Model Armor filter results to Cloud Logging.
   bool enable_cloud_logging = 3 [(google.api.field_behavior) = OPTIONAL];
-
-  // Optional. List of MCP servers for which the MCP floor setting is
-  // applicable. Examples: "bigquery.googleapis.com/mcp",
-  // "run.googleapis.com/mcp" Empty list denotes that the floor setting is
-  // applicable to all MCP servers.
-  repeated string apis = 4 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // message describing AiPlatformFloorSetting
@@ -641,6 +762,45 @@ message FilterConfig {
   // Optional. Malicious URI filter settings.
   MaliciousUriFilterSettings malicious_uri_filter_settings = 4
       [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional. Settings for customizing filter rules.
+  // Note: This field is not supported in FloorSetting.
+  FilterRuleSettings filter_rule_settings = 7
+      [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional. Child sexual abuse material (CSAM) filter settings.
+  CsamFilterSettings csam_filter_settings = 9
+      [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Child sexual abuse material (CSAM) filter settings.
+message CsamFilterSettings {
+  // Option to specify the enforcement state for the CSAM filter.
+  enum CsamFilterEnforcement {
+    // Unused. Default value. If unspecified, defaults to ENABLED (with HIGH
+    // confidence), except for Data Residency (DRZ) compliant resources in
+    // regions where CSAM detection is unsupported, where it defaults to
+    // DISABLED.
+    CSAM_FILTER_ENFORCEMENT_UNSPECIFIED = 0;
+
+    // Enables CSAM detection filtering for user prompts and model responses.
+    ENABLED = 1;
+
+    // Disables CSAM detection filtering for user prompts and model responses.
+    DISABLED = 2;
+  }
+
+  // Optional. Specifies whether the CSAM filter is enabled or disabled.
+  CsamFilterEnforcement filter_enforcement = 1
+      [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional. Confidence level for this CSAM filter.
+  // This field is used to determine the threshold for the filter. If
+  // detection confidence is greater than or equal to the specified level, a
+  // positive match is reported. Confidence level will only be used if the
+  // filter is enabled.
+  DetectionConfidenceLevel confidence_level = 2
+      [(google.api.field_behavior) = OPTIONAL];
 }
 
 // Prompt injection and Jailbreak Filter settings.
@@ -841,6 +1001,31 @@ message SanitizeModelResponseResponse {
       [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
+// Message describing a Filter Version Configuration.
+message FilterVersionConfig {
+  // Output only. The identifier for this specific version.
+  string filter_version = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. The alias associated with this version, if any (e.g.,
+  // "STABLE", "LATEST"). This will be populated if this version is currently
+  // mapped to an alias.
+  optional FilterVersionAlias filter_version_alias = 2
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. The date when this version was released.
+  optional google.type.Date release_date = 3
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. The estimated date when this version is projected to be
+  // deprecated.
+  optional google.type.Date projected_deprecation_date = 4
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. Extra information regarding this filter version
+  repeated MessageItem message_items = 5
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
 // Sanitization result after applying all the filters on input content.
 message SanitizationResult {
   // Message describing Sanitization metadata.
@@ -854,6 +1039,15 @@ message SanitizationResult {
     // Passthrough field defined in TemplateMetadata to indicate whether to
     // ignore partial invocation failures.
     bool ignore_partial_invocation_failures = 3;
+
+    // Output only. The stream chunk processed by the Sanitization service.
+    DataItem stream_chunk_processed = 4
+        [(google.api.field_behavior) = OUTPUT_ONLY];
+
+    // Output only. Provides details about the Filter Version configuration used
+    // to sanitize this request.
+    FilterVersionConfig filter_version_config = 6
+        [(google.api.field_behavior) = OUTPUT_ONLY];
   }
 
   // Output only. Overall filter match state for Sanitization.
@@ -868,7 +1062,7 @@ message SanitizationResult {
       [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // Output only. Results for all filters where the key is the filter name -
-  // either of "csam", "malicious_uris", "rai", "pi_and_jailbreak" ,"sdp".
+  // either of "csam", "malicious_uris", "rai", "pi_and_jailbreak", "sdp".
   map<string, FilterResult> filter_results = 2
       [(google.api.field_behavior) = OUTPUT_ONLY];
 
@@ -964,9 +1158,9 @@ message RaiFilterResult {
   // equal to or higher than the confidence level defined in configuration.
   FilterMatchState match_state = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // The map of RAI filter results where key is RAI filter type - either of
-  // "sexually_explicit", "hate_speech", "harassment", "dangerous", "violence",
-  // "sexually_suggestive".
+  // The map of RAI filter results where the key is the RAI filter type and the
+  // value is the RAI filter's result. Allowed keys are "sexually_explicit",
+  // "hate_speech", "harassment", and "dangerous".
   map<string, RaiFilterTypeResult> rai_filter_type_results = 4;
 }
 
@@ -980,6 +1174,10 @@ message SdpFilterResult {
     // Sensitive Data Protection Deidentification result if deidentification is
     // performed.
     SdpDeidentifyResult deidentify_result = 2;
+
+    // Sensitive Data Protection Redaction result if redaction is performed.
+    // This is primarily used for image redaction.
+    SdpRedactResult redact_result = 3;
   }
 }
 
@@ -1010,6 +1208,9 @@ message SdpInspectResult {
   // the server reached the maximum amount of resources allowed for a single API
   // call.
   bool findings_truncated = 5;
+
+  // Contains text extracted from the image, if applicable.
+  string extracted_image_text = 6;
 }
 
 // Represents Data item
@@ -1051,6 +1252,9 @@ message ByteDataItem {
 
     // CSV
     CSV = 7;
+
+    // IMAGE
+    IMAGE = 8;
 
     // ZIP
     ZIP = 9;
@@ -1094,6 +1298,46 @@ message SdpDeidentifyResult {
   repeated string info_types = 6;
 }
 
+// Location of the finding within an image.
+message SdpImageFindingLocation {
+  // Bounding box encompassing a finding within an image.
+  message SdpBoundingBox {
+    // Top coordinate of the bounding box. (0,0) is upper left.
+    int32 top = 1;
+
+    // Left coordinate of the bounding box. (0,0) is upper left.
+    int32 left = 2;
+
+    // Width of the bounding box in pixels.
+    int32 width = 3;
+
+    // Height of the bounding box in pixels.
+    int32 height = 4;
+  }
+
+  // Bounding boxes locating the pixels within the image containing the finding.
+  repeated SdpBoundingBox bounding_boxes = 1;
+}
+
+// Precise location of the finding within a document, record, image, or
+// metadata container.
+message SdpContentLocation {
+  // Type of the container within the file with location of the finding. This
+  // may be extended to include other container types like audio, video, etc in
+  // future.
+  oneof location {
+    // Location within an image's pixels.
+    SdpImageFindingLocation image_finding_location = 2;
+  }
+
+  // Name of the container where the finding is located.
+  // The top level name is the source file name or table name.
+  //
+  // Nested names could be absent if the embedded object has no string
+  // identifier (for example, an image contained within a document).
+  string container_name = 1;
+}
+
 // Finding corresponding to Sensitive Data Protection filter.
 message SdpFinding {
   // Location of this Sensitive Data Protection Finding within input content.
@@ -1110,6 +1354,16 @@ message SdpFinding {
     // Provided when the content is text.
     // Note: Omitted if content is an image.
     RangeInfo codepoint_range = 2;
+
+    // List of nested objects pointing to the precise location of the finding
+    // within an image, file or record.
+    //
+    // For example, a single finding might be detected in two
+    // separate bounding boxes within an image (e.g., if it wraps across
+    // a line or is partially obscured). In such cases, content_locations
+    // would contain two SdpContentLocation entries, each with an
+    // image_finding_location pointing to a different bounding box.
+    repeated SdpContentLocation content_locations = 3;
   }
 
   // Name of Sensitive Data Protection info type for this finding.
@@ -1120,6 +1374,122 @@ message SdpFinding {
 
   // Location for this finding.
   SdpFindingLocation location = 3;
+}
+
+// Sensitive Data Protection Redaction Result.
+message SdpRedactResult {
+  // Output only. Reports whether Sensitive Data Protection redaction was
+  // successfully executed or not.
+  FilterExecutionState execution_state = 1
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. Optional messages corresponding to the result.
+  // A message can provide warnings or error details.
+  // For example, if execution state is skipped then this field provides
+  // related reason/explanation.
+  repeated MessageItem message_items = 2
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. Match state for Sensitive Data Protection Redaction.
+  // Value is MATCH_FOUND if content is redacted.
+  FilterMatchState match_state = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. The redacted image. The type will be the same as the original
+  // image.
+  bytes redacted_image = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Output only. The findings. This field is populated in the response only
+  // when include_findings in the SDP template is set to true.
+  repeated SdpFinding findings = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The extracted text from the image.
+  string extracted_image_text = 6;
+}
+
+// Message defining a list of words or phrases.
+message WordList {
+  // Required. Words or phrases defining the dictionary. The dictionary must
+  // contain at least one phrase and every phrase must contain at least two
+  // characters that are letters or digits.
+  repeated string words = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Message defining a custom dictionary of words or phrases for syntactic match.
+//
+// Dictionary words are case-insensitive and all characters other than letters
+// and digits in the unicode [Basic Multilingual
+// Plane](https://en.wikipedia.org/wiki/Plane_%28Unicode%29#Basic_Multilingual_Plane)
+// will be replaced with whitespace when scanning for matches. For example, the
+// dictionary phrase `Sam Johnson` will match all three phrases `sam johnson`,
+// `Sam, Johnson`, and `Sam (Johnson)`. Additionally, the characters
+// surrounding any match must be of a different type than the adjacent
+// characters within the word, so letters must be next to non-letters and
+// digits must be next to non-digits. For example, the dictionary word `jen`
+// will match the first three letters of the text `jen123` but will return no
+// matches for `jennifer`.
+//
+// Dictionary words containing a large number of characters that are not
+// letters or digits may result in unexpected matches because such characters
+// are treated as whitespace. For details about the size limits of dictionaries,
+// see [Quotas and
+// limits](https://docs.cloud.google.com/model-armor/quotas).
+message Dictionary {
+  // Source of the dictionary.
+  oneof source {
+    // Message defining a list of words or phrases.
+    WordList word_list = 1;
+  }
+}
+
+// Message defining a custom regular expression.
+message Regex {
+  // Required. The regular expression pattern.
+  string pattern = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// The rule that specifies conditions when filter detections are excluded from
+// results.
+message ExclusionRule {
+  // Exclusion rule types.
+  oneof type {
+    // Dictionary which defines the rule.
+    Dictionary dictionary = 1;
+
+    // Regular expression which defines the rule.
+    Regex regex = 2;
+  }
+
+  // Optional. Specifies the scope of the input that should be matched against
+  // the exclusion rule. If unspecified, defaults to
+  // MATCHING_SCOPE_PARTIAL_MATCH.
+  optional MatchingScope matching_scope = 3
+      [(google.api.field_behavior) = OPTIONAL];
+}
+
+// A single rule to be applied to filters, specified in `FilterRuleSet`.
+message FilterRule {
+  // Rule types.
+  oneof type {
+    // Exclusion rule.
+    ExclusionRule exclusion_rule = 1;
+  }
+}
+
+// A set of rules that modifies the behavior of specific filters based on the
+// rules defined within the set.
+message FilterRuleSet {
+  // Required. List of filters this rule set is applied to.
+  repeated RuleFilterType filter_types = 1
+      [(google.api.field_behavior) = REQUIRED];
+
+  // Required. Set of rules to be applied to filterTypes.
+  repeated FilterRule rules = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Settings for customizing filter rules.
+message FilterRuleSettings {
+  // Optional. List of rule sets to be applied to filters.
+  repeated FilterRuleSet rule_sets = 1 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // Prompt injection and Jailbreak Filter Result.
